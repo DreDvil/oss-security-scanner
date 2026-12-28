@@ -1,0 +1,12 @@
+#!/bin/bash
+# Drop the duration. Never fall through to a real Git or Docker executable.
+shift
+case $1 in
+  git|docker) exec "$(dirname "$0")/$1" "${@:2}" ;;
+  python3)
+    if [[ $2 == -I && ( $3 == */lib/image-signals.py || $3 == */lib/image-file.py ) ]]; then
+      exec "$@"
+    fi
+    exit 99 ;;
+  *) exit 99 ;;
+esac

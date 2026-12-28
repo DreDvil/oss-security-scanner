@@ -1,165 +1,84 @@
 #!/usr/bin/env bash
-# tests/grype_diag.test.sh — offline regression for Phase 16 GRYPE-03/GRYPE-04 logic
-# Usage: bash tests/grype_diag.test.sh
-# No Docker, no network. Requires: jq (in PATH), bash 3.2+
+# Execute the actual adapters, normalization, diagnostics and report model.
 set -euo pipefail
+# shellcheck source=tests/support/fixture.sh
+. "$(dirname "$0")/support/fixture.sh"
 
-PASS=0; FAIL=0
+args=("$target" --no-vt --no-hadolint --no-semgrep)
 
-assert_eq() {
-  local desc="$1" expected="$2" actual="$3"
-  if [[ "$actual" == "$expected" ]]; then
-    echo "  PASS: $desc"
-    PASS=$(( PASS + 1 ))
+fixture catalog
+touch "$data/source/package.json"
+echo '{"artifacts":[{"name":"a"},{"name":"b"}]}' > "$data/syft.json"
+echo '{"Results":[{"Packages":[{"Name":"a"},{"Name":"b"},{"Name":"c"}]}]}' > "$data/trivy.json"
+jq -n '{matches:[],descriptor:{db:{status:{built:((now - 8*86400) | todateiso8601)}}}}' > "$data/grype.json"
+run_cli 0 "${args[@]}"
+check 'Grype consumes the generated SBOM' grep -qx 'grype sbom' "$trace"
+check_report 'Trivy reports all three packages' '.scanners.trivy.packages == 3'
+check_report 'Grype counts cataloged packages even without vulnerability matches' '
+  .scanners.grype.packages == 2 and .scanners.grype.package_source == "sbom_catalog"'
+check_report 'Grype DB build date is reflected in the model' '.scanners.grype.db_age_days == 8'
+check_report 'cataloged packages do not trigger the zero-package warning' '
+  .scanners.dependencies.status == "pass" and .scanners.dependencies.warning == null'
+
+fixture proxy
+cat > "$data/grype.json" <<'JSON'
+{"matches":[
+  {"artifact":{"name":"lodash","version":"4.17.20"},"vulnerability":{"id":"CVE-A","severity":"High"}},
+  {"artifact":{"name":"express","version":"4.18.0"},"vulnerability":{"id":"CVE-B","severity":"High"}},
+  {"artifact":{"name":"lodash","version":"4.17.20"},"vulnerability":{"id":"CVE-C","severity":"High"}}
+]}
+JSON
+run_cli 0 "${args[@]}" --no-sbom
+check 'explicit --no-sbom selects directory mode' grep -qx 'grype dir' "$trace"
+check_report 'directory mode counts distinct matched packages' '
+  .scanners.grype.packages == 2 and .scanners.grype.package_source == "match_proxy"'
+check_report 'missing DB date is unknown' '.scanners.grype | has("db_age_days") and .db_age_days == null'
+check_report 'no SBOM link in directory mode' '.scanners.dependencies.sbom_present == false'
+
+fixture proxy_empty
+touch "$data/source/package.json"
+run_cli 0 "${args[@]}" --no-sbom
+check_report 'zero Grype matches do not imply an empty catalog in directory mode' '
+  .scanners.grype.manifests and .scanners.grype.package_source == "match_proxy"
+  and .scanners.grype.packages == 0 and .scanners.dependencies.warning == null
+  and .coverage.status == "complete" and .verdict.status == "pass"'
+
+fixture empty
+touch "$data/source/package.json"
+echo '{"artifacts":[]}' > "$data/syft.json"
+run_cli 2 "${args[@]}"
+check 'a valid empty inventory is still handed to Grype' grep -qx 'grype sbom' "$trace"
+check_report 'a manifest with no cataloged packages is inconclusive throughout the report' '
+  .verdict.status == "inconclusive" and .scanners.dependencies.status == "inconclusive"
+  and .scanners.dependencies.warning == "manifests-present-zero-packages"'
+
+fixture no_manifest
+echo '{"artifacts":[]}' > "$data/syft.json"
+run_cli 0 "${args[@]}"
+check_report 'no manifest and no packages does not trigger a warning' '
+  .scanners.dependencies.status == "pass" and .scanners.dependencies.warning == null'
+
+fixture trivy_packages
+touch "$data/source/package.json"
+echo '{"artifacts":[]}' > "$data/syft.json"
+echo '{"Results":[{"Packages":[{"Name":"a"}]}]}' > "$data/trivy.json"
+run_cli 0 "${args[@]}"
+check_report 'Trivy coverage prevents a spurious zero-package warning' '
+  .scanners.dependencies.status == "pass" and .scanners.dependencies.warning == null'
+
+for failure in malformed exit_failure; do
+  fixture "$failure"
+  if [[ "$failure" == malformed ]]; then
+    echo '{' > "$data/syft.json"
   else
-    echo "  FAIL: $desc — expected '$expected', got '$actual'"
-    FAIL=$(( FAIL + 1 ))
+    echo 2 > "$data/syft.exit"
   fi
-}
-
-assert_gt() {
-  local desc="$1" threshold="$2" actual="$3"
-  if [[ "$actual" -gt "$threshold" ]]; then
-    echo "  PASS: $desc"
-    PASS=$(( PASS + 1 ))
-  else
-    echo "  FAIL: $desc — expected > $threshold, got '$actual'"
-    FAIL=$(( FAIL + 1 ))
-  fi
-}
-
-# ── Test 1: GRYPE_PKG_COUNT jq expression — 2 distinct artifacts → 2 ──────────
-t1_json='{"matches":[
-  {"artifact":{"name":"lodash","version":"4.17.20"},"vulnerability":{"id":"CVE-A"}},
-  {"artifact":{"name":"express","version":"4.18.0"},"vulnerability":{"id":"CVE-B"}},
-  {"artifact":{"name":"lodash","version":"4.17.20"},"vulnerability":{"id":"CVE-C"}}
-]}'
-t1=$(echo "$t1_json" | jq '[.matches[]?.artifact | {name, version}] | unique | length')
-assert_eq "GRYPE_PKG_COUNT: 2 distinct artifacts from 3 matches" "2" "$t1"
-
-# ── Test 2: TRIVY_PKG_COUNT jq expression — 3 Packages entries → 3 ───────────
-t2_json='{"Results":[
-  {"Packages":[
-    {"Name":"pkg1","Version":"1.0"},
-    {"Name":"pkg2","Version":"2.0"},
-    {"Name":"pkg3","Version":"3.0"}
-  ]}
-]}'
-t2=$(echo "$t2_json" | jq '[.Results[]?.Packages[]?] | length')
-assert_eq "TRIVY_PKG_COUNT: 3 Packages entries → 3" "3" "$t2"
-
-# ── Test 3: DB age jq expression — built 8 days ago → result > 7 ─────────────
-# Compute "8 days ago" portably via jq (avoids BSD vs GNU date issue)
-BUILT_8=$(jq -rn '(now - (8 * 86400)) | todateiso8601')
-t3_json="{\"descriptor\":{\"db\":{\"status\":{\"built\":\"$BUILT_8\"}}}}"
-t3=$(echo "$t3_json" | jq -r '
-  if (.descriptor.db.status.built // null) != null then
-    (.descriptor.db.status.built | fromdateiso8601) as $built |
-    ((now - $built) / 86400 | floor) | tostring
-  else
-    "-1"
-  end
-')
-assert_gt "DB age jq: built 8 days ago → age > 7" 7 "$t3"
-
-# ── Test 4: DB age sentinel — built absent/null → result == -1 ───────────────
-t4_json='{"descriptor":{"db":{"status":{}}}}'
-t4=$(echo "$t4_json" | jq -r '
-  if (.descriptor.db.status.built // null) != null then
-    (.descriptor.db.status.built | fromdateiso8601) as $built |
-    ((now - $built) / 86400 | floor) | tostring
-  else
-    "-1"
-  end
-')
-assert_eq "DB age sentinel: built absent → -1" "-1" "$t4"
-
-# ─────────────────────────────────────────────────────────────────────────────
-# WR-03 LIMITATION (acknowledged): Tests 5-8 below re-type the 4-condition
-# GRYPE-04 trigger `if` block inline rather than invoking build_report_json in
-# check.sh. They validate the INTENDED logic, not the SHIPPED block — if someone
-# edits the operator or a condition in check.sh, these tests stay green. A true
-# render assertion for the warn-banner (CR-01) is impractical in bash (no DOM).
-# These blocks are MIRRORS and MUST be kept in sync with check.sh
-# build_report_json (the `dep_warning` trigger) by hand on any change.
-# ─────────────────────────────────────────────────────────────────────────────
-
-# ── Test 5: dep_warning trigger — manifests=true, both scanners 0, pass → warn ─
-DEP_MANIFESTS_PRESENT=true
-TRIVY_PKG_COUNT=0
-GRYPE_PKG_COUNT=0
-TRIVY_STATUS=pass
-dep_warning=""
-if [[ "$DEP_MANIFESTS_PRESENT" == "true" ]] \
-   && [[ "$TRIVY_PKG_COUNT" -eq 0 ]] \
-   && [[ "$GRYPE_PKG_COUNT" -eq 0 ]] \
-   && [[ "$TRIVY_STATUS" == "pass" ]]; then
-  dep_warning="manifests-present-zero-packages"
-fi
-assert_eq "dep_warning trigger: manifests=true, 0+0, pass → manifests-present-zero-packages" \
-  "manifests-present-zero-packages" "$dep_warning"
-
-# ── Test 6: dep_warning NOT set when TRIVY_PKG_COUNT > 0 ──────────────────────
-DEP_MANIFESTS_PRESENT=true
-TRIVY_PKG_COUNT=5
-GRYPE_PKG_COUNT=0
-TRIVY_STATUS=pass
-dep_warning=""
-if [[ "$DEP_MANIFESTS_PRESENT" == "true" ]] \
-   && [[ "$TRIVY_PKG_COUNT" -eq 0 ]] \
-   && [[ "$GRYPE_PKG_COUNT" -eq 0 ]] \
-   && [[ "$TRIVY_STATUS" == "pass" ]]; then
-  dep_warning="manifests-present-zero-packages"
-fi
-assert_eq "dep_warning NOT set: TRIVY_PKG_COUNT=5 → empty" "" "$dep_warning"
-
-# ── Test 7: dep_warning NOT set when no manifests ─────────────────────────────
-DEP_MANIFESTS_PRESENT=false
-TRIVY_PKG_COUNT=0
-GRYPE_PKG_COUNT=0
-TRIVY_STATUS=pass
-dep_warning=""
-if [[ "$DEP_MANIFESTS_PRESENT" == "true" ]] \
-   && [[ "$TRIVY_PKG_COUNT" -eq 0 ]] \
-   && [[ "$GRYPE_PKG_COUNT" -eq 0 ]] \
-   && [[ "$TRIVY_STATUS" == "pass" ]]; then
-  dep_warning="manifests-present-zero-packages"
-fi
-assert_eq "dep_warning NOT set: DEP_MANIFESTS_PRESENT=false → empty" "" "$dep_warning"
-
-# ── Test 8: dep_warning NOT set when status != pass ───────────────────────────
-DEP_MANIFESTS_PRESENT=true
-TRIVY_PKG_COUNT=0
-GRYPE_PKG_COUNT=0
-TRIVY_STATUS=warn
-dep_warning=""
-if [[ "$DEP_MANIFESTS_PRESENT" == "true" ]] \
-   && [[ "$TRIVY_PKG_COUNT" -eq 0 ]] \
-   && [[ "$GRYPE_PKG_COUNT" -eq 0 ]] \
-   && [[ "$TRIVY_STATUS" == "pass" ]]; then
-  dep_warning="manifests-present-zero-packages"
-fi
-assert_eq "dep_warning NOT set: TRIVY_STATUS=warn → empty" "" "$dep_warning"
-
-# ── Test 9: WR-02 numeric clamp — non-integer count is normalized to 0 ─────────
-# Mirrors the clamp guard added to build_report_json / the stale-DB gate. A
-# malformed sourced env value (e.g. empty or non-numeric) must not abort the run
-# under set -euo pipefail; the clamp coerces it to a safe default before any
-# arithmetic test.
-GRYPE_PKG_COUNT="not-a-number"
-[[ "$GRYPE_PKG_COUNT" =~ ^-?[0-9]+$ ]] || GRYPE_PKG_COUNT=0
-assert_eq "WR-02 clamp: non-integer GRYPE_PKG_COUNT → 0" "0" "$GRYPE_PKG_COUNT"
-
-GRYPE_DB_AGE_DAYS=""
-[[ "$GRYPE_DB_AGE_DAYS" =~ ^-?[0-9]+$ ]] || GRYPE_DB_AGE_DAYS=-1
-assert_eq "WR-02 clamp: empty GRYPE_DB_AGE_DAYS → -1 sentinel" "-1" "$GRYPE_DB_AGE_DAYS"
-
-# Valid integers pass through untouched.
-TRIVY_PKG_COUNT=42
-[[ "$TRIVY_PKG_COUNT" =~ ^-?[0-9]+$ ]] || TRIVY_PKG_COUNT=0
-assert_eq "WR-02 clamp: valid integer TRIVY_PKG_COUNT preserved" "42" "$TRIVY_PKG_COUNT"
-
-# ── Summary ───────────────────────────────────────────────────────────────────
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[[ $FAIL -eq 0 ]] && exit 0 || exit 1
+  echo '{"matches":[{"artifact":{"name":"demo","version":"1"},"vulnerability":{"id":"CVE-2099-0010","severity":"Critical"}}]}' > "$data/grype.json"
+  run_cli 2 "${args[@]}"
+  check "Syft $failure with a nonempty file falls back to directory mode" grep -qx 'grype dir' "$trace"
+  check_report "Syft $failure retains Grype findings and hides rejected SBOM" '
+    .coverage.status == "partial" and .scanners.syft.status == "error"
+    and .scanners.dependencies.sbom_present == false
+    and .scanners.dependencies.vulns[0].id == "CVE-2099-0010"'
+done
+finish

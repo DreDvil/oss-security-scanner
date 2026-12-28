@@ -1,0 +1,29 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "automerge": false,
+  "timezone": "Etc/UTC",
+  "schedule": ["* 0-5 * * 1"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Docker manifest digests in the scanner lock file",
+      "managerFilePatterns": ["/^lib\\/images\\.sh$/"],
+      "matchStrings": [
+        "[A-Z_]+_IMAGE=[\"'](?<depName>[^\\s:@\"']+)(?::(?<currentValue>[^@\"']+))?@(?<currentDigest>sha256:[0-9a-f]{64})[\"']"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "VirusTotal CLI module installed in Dockerfile.vt",
+      "managerFilePatterns": ["/^docker\\/Dockerfile\\.vt$/"],
+      "matchStrings": [
+        "go install (?<depName>github\\.com/VirusTotal/vt-cli)/vt@(?<currentValue>v[0-9a-zA-Z.+-]+)"
+      ],
+      "datasourceTemplate": "go",
+      "versioningTemplate": "gomod"
+    }
+  ]
+}

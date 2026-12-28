@@ -1,0 +1,87 @@
+#!/bin/bash
+# Return fixture JSON just like each CLI would, either on stdout or in the mount.
+set -eu
+case $1 in
+  info|volume) exit 0 ;;
+  inspect) cat "$FIXTURE/image-id"; exit 0 ;;
+  image|build) echo "$1" >> "$TRACE"; exit 0 ;;
+  run) shift ;;
+  *) echo "Unexpected docker command: $1" >&2; exit 99 ;;
+esac
+
+if [[ -f "$FIXTURE/offline" ]]; then
+  [[ " $* " == *' --network none '* && " $* " == *' --pull=never '* ]] || exit 98
+  printf '%s\n' "$*" >> "$FIXTURE/docker-options"
+fi
+case "$*" in
+  *'/db/db/metadata.json'*|*' db status -o json'*)
+    if [[ -f "$FIXTURE/db.json" ]]; then cat "$FIXTURE/db.json"
+    else jq -cn '((now/86400|floor)*86400|todateiso8601) as $t | {built:$t,UpdatedAt:$t,valid:true}'; fi
+    exit 0 ;;
+esac
+for arg in "$@"; do
+  case "$arg" in
+    *:/reports) raw=${arg%:/reports} ;;
+    aquasec/trivy[:@]*)
+      case " $* " in
+        *' --scanners license '*) tool=licenses ;;
+        *' --input /image.tar '*) tool=image ;;
+        *) tool=trivy; output="$raw/trivy_fs.json" ;;
+      esac ;;
+    rhysd/actionlint@*) tool=actionlint ;;
+    ghcr.io/zizmorcore/zizmor@*) tool=zizmor ;;
+    koalaman/shellcheck@*) tool=shellcheck ;;
+    zricethezav/gitleaks@*) tool=gitleaks; echo "INF 3 commits scanned." >&2 ;;
+    clamav/clamav@*) tool=antivirus ;;
+    anchore/syft[:@]*) tool=syft; output="$raw/sbom.syft.json" ;;
+    anchore/grype[:@]*) tool=grype; output="$raw/grype.json" ;;
+    semgrep/semgrep[:@]*) tool=semgrep ;;
+    --baseline-commit=*) tool=semgrep_diff ;;
+    /context.py) cat "${FIXTURE}/contexts.json" 2>/dev/null || echo '[]'; exit 0 ;;
+    /retry.py) tool=semgrep_retry ;;
+    hadolint/hadolint[:@]*) tool=hadolint ;;
+    vt-cli:local) tool=vt ;;
+    dir:*|sbom:*) echo "$tool ${arg%%:*}" >> "$TRACE" ;;
+  esac
+done
+echo "${tool:?unexpected scanner image}" >> "$TRACE"
+if [[ "$tool" == vt ]]; then
+  if [[ -f "$FIXTURE/vt.tls" ]]; then
+    echo 'tls: failed to verify certificate: x509: fixture-only' >&2
+    exit 1
+  fi
+  if [[ "${!#}" == /work/source.tar.gz ]]; then
+    echo upload >> "$TRACE"
+    touch "$FIXTURE/vt.uploaded"
+    if [[ -f "$FIXTURE/vt.wait-timeout" ]]; then exit 124; fi
+    if [[ -f "$FIXTURE/vt.wait" ]]; then
+      printf -- '- _id: %s\n' "$(cat "$FIXTURE/vt.sha256")"
+      cat "$FIXTURE/vt.wait"
+    fi
+    exit 0
+  fi
+  echo "${!#}" > "$FIXTURE/vt.sha256"
+  if [[ -f "$FIXTURE/vt.retry" ]]; then
+    rm "$FIXTURE/vt.retry"
+    echo 'TLS handshake timeout' >&2
+    exit 1
+  fi
+fi
+if [[ "$tool" == vt && -f "$FIXTURE/vt.miss" && ! -f "$FIXTURE/vt.uploaded" ]]; then
+  # Match vt-cli's successful exit on a missing file, including its actual hash.
+  [[ "${!#}" =~ ^[[:xdigit:]]{64}$ ]] || exit 99
+  quote=$(cat "$FIXTURE/vt.miss")
+  printf 'File %s%s%s not found\n' "$quote" "${!#}" "$quote"
+  exit 0
+fi
+if [[ -f "$FIXTURE/$tool.json" ]]; then
+  if [[ "$tool" == vt ]]; then printf -- '- _id: %s\n' "${!#}"; fi
+  if [[ -n "${output:-}" ]]; then
+    cp "$FIXTURE/$tool.json" "$output"
+  else
+    cat "$FIXTURE/$tool.json"
+  fi
+fi
+if [[ -f "$FIXTURE/$tool.exit" ]]; then
+  exit "$(cat "$FIXTURE/$tool.exit")"
+fi

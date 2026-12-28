@@ -1,0 +1,24 @@
+# Use a centrally managed pipeline and an isolated runner. Store ATLAS_BUNDLE
+# and BUNDLE_EXPECTED_SHA256 on the trusted runner or in protected variables.
+atlas:
+  stage: test
+  tags: [atlas-offline]
+  variables:
+    GIT_STRATEGY: clone
+    GIT_DEPTH: "0"
+    GIT_SUBMODULE_STRATEGY: none
+  dependencies: []
+  script:
+    - |
+      export ATLAS_EXPECTED_COMMIT="$CI_COMMIT_SHA" ATLAS_PROJECT_URL="$CI_PROJECT_URL"
+      export ATLAS_PROVIDER=gitlab ATLAS_BASELINE=""
+      if [ "$CI_PIPELINE_SOURCE" = merge_request_event ]; then
+        export ATLAS_BASELINE="${CI_MERGE_REQUEST_DIFF_BASE_SHA:?Missing merge request base}"
+      fi
+      /opt/oss-security-scanner/ci/run.sh
+  artifacts:
+    when: always
+    access: maintainer
+    expire_in: 14 days
+    paths:
+      - atlas-output/

@@ -1,0 +1,27 @@
+#!/bin/bash
+# Git stub. The fixtures can change the remote commit or simulate a failed clone.
+set -eu
+if [[ $1 == -c && $2 == core.hooksPath=/dev/null ]]; then shift 2; fi
+if [[ $1 == -C ]]; then shift 2; fi
+sha=$(cat "$FIXTURE/commit")
+case $1 in
+  clone)
+    echo clone >> "$TRACE"
+    [[ ! -e "$FIXTURE/clone.error" ]] || exit 128
+    cp -R "$FIXTURE/source" "${!#}"
+    ;;
+  rev-parse) echo "$sha" ;;
+  check-ref-format)
+    [[ "${!#}" != *:* && "${!#}" != *..* ]] ;;
+  cat-file) exit 0 ;;
+  fetch)
+    echo fetch >> "$TRACE"
+    [[ ! -e "$FIXTURE/fetch.error" ]] ;;
+  merge-base) cat "$FIXTURE/base" ;;
+  archive) echo "archive $*" >> "$TRACE"; echo "fixture archive" ;;
+  ls-remote)
+    echo ls-remote >> "$TRACE"
+    printf '%s\tHEAD\n' "$sha"
+    ;;
+  *) echo "Unexpected git command: $1" >&2; exit 99 ;;
+esac

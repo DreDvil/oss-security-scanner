@@ -1,0 +1,14 @@
+name: Rule examples
+on: push
+jobs:
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      # ruleid: atlas.workflow.github-actions-mutable-action-tag
+      - uses: example-org/demo@v1
+      # ruleid: atlas.workflow.github-actions-mutable-action-tag
+      - uses: 'example-org/demo/path@feature/next'
+      # ok: atlas.workflow.github-actions-mutable-action-tag
+      - uses: ./actions/local
+      # ok: atlas.workflow.github-actions-mutable-action-tag
+      - uses: example-org/demo@abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde

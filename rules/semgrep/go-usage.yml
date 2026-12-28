@@ -1,0 +1,32 @@
+# Defensive deployment inventory. Review capabilities against the intended
+# workload, without treating a library import as proof of exploitation.
+rules:
+  - id: atlas.audit.go-process-capability
+    languages: [go]
+    severity: WARNING
+    message: Review whether the deployment needs to start child processes.
+    metadata:
+      category: security
+      subcategory: [audit]
+      confidence: HIGH
+    pattern: 'import "os/exec"'
+  - id: atlas.audit.go-network-capability
+    languages: [go]
+    severity: WARNING
+    message: Check outbound network requirements against your deployment policy.
+    metadata:
+      category: security
+      subcategory: [audit]
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'import "net/http"'
+      - pattern: 'import "net"'
+  - id: atlas.audit.go-embedded-assets
+    languages: [go]
+    severity: WARNING
+    message: Review the embedded assets shipped with the release.
+    metadata:
+      category: security
+      subcategory: [audit]
+      confidence: HIGH
+    pattern: 'import "embed"'

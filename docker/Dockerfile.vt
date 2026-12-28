@@ -10,7 +10,8 @@
 
 FROM golang:1.22-alpine@sha256:1699c10032ca2582ec89a24a1312d986a3f094aed3d5c1147b19880afe40e052 AS builder
 RUN apk add --no-cache git
-RUN go install github.com/VirusTotal/vt-cli/vt@v1.0.1
+# Upstream tag 1.0.1 has no "v" prefix. Pin its Go module pseudo-version.
+RUN go install github.com/VirusTotal/vt-cli/vt@v0.0.0-20240808155244-4ece259925ad
 
 FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
 RUN apk add --no-cache ca-certificates

@@ -1,0 +1,24 @@
+rules:
+  - id: atlas.workflow.github-actions-mutable-action-tag
+    languages: [yaml]
+    message: Pin this external GitHub Action to a reviewed full commit SHA.
+    severity: ERROR
+    metadata:
+      category: security
+      subcategory: [vuln]
+      confidence: HIGH
+      impact: HIGH
+      likelihood: MEDIUM
+    paths:
+      include:
+        - '**/.github/workflows/*.yml'
+        - '**/.github/workflows/*.yaml'
+        - '**/action.yml'
+        - '**/action.yaml'
+        - '**/workflow-policy.test.yml'
+    patterns:
+      - pattern: 'uses: $ACTION'
+      - metavariable-regex:
+          metavariable: $ACTION
+          regex: >-
+            ^["']?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9._/-]+)?@(?![0-9A-Fa-f]{40}["']?$)[^\s"']+["']?$
