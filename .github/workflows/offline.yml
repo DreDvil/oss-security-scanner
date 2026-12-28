@@ -1,0 +1,49 @@
+name: Offline tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell syntax and run tests with the system Bash
+        shell: /bin/bash -eo pipefail {0}
+        run: |
+          /bin/bash --version
+          jq --version
+          for script in check.sh ci/*.sh scripts/*.sh lib/*.sh lib/scanners/*.sh tests/*.sh tests/support/*.sh tests/support/bin/*; do
+            if [[ -f "$script" ]]; then /bin/bash -n "$script"; fi
+          done
+          for test_file in tests/*.test.sh; do
+            /bin/bash "$test_file"
+          done
+      - name: Check shell scripts
+        if: runner.os == 'Linux'
+        run: shellcheck -S error check.sh ci/*.sh scripts/*.sh lib/*.sh lib/scanners/*.sh tests/*.sh tests/support/*.sh tests/support/bin/*
+      - name: Check report JavaScript
+        run: node --check report/app.js
+      - name: Verify exported reports
+        run: |
+          python3 -B tests/test_check_report.py
+          python3 -B tests/test_image_file.py
+          python3 -B tests/test_image_signals.py
+          python3 -B tests/test_semgrep_context.py
+          python3 -B tests/test_trust.py
+      - name: Verify the source distribution and its reproducibility
+        run: |
+          python3 -IB scripts/build-release.py
+          cd dist
+          shasum -a 256 -c oss-assessment-*.tar.gz.sha256
+          tar -xzf oss-assessment-*.tar.gz
+          cd oss-assessment-*/
+          shasum -a 256 -c SHA256SUMS
+          python3 -IB scripts/build-release.py
+          cmp ../oss-assessment-*.tar.gz dist/oss-assessment-*.tar.gz

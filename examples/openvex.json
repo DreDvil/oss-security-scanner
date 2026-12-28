@@ -1,0 +1,15 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "urn:example:assessment:1",
+  "author": "Example review team",
+  "timestamp": "2025-01-02T03:04:05Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {"name": "CVE-2099-1111"},
+      "products": [{"hashes": {"sha-256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}],
+      "status": "under_investigation",
+      "status_notes": "Review of the affected component is pending."
+    }
+  ]
+}

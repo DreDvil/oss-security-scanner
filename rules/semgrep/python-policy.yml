@@ -1,0 +1,31 @@
+rules:
+  - id: atlas.python.require-tls-verification
+    languages: [python]
+    message: Keep certificate checks enabled. Supply an approved CA bundle for internal TLS.
+    severity: ERROR
+    metadata:
+      category: security
+      subcategory: [vuln]
+      confidence: HIGH
+      impact: HIGH
+      likelihood: MEDIUM
+    pattern-either:
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - pattern: httpx.$METHOD(..., verify=False, ...)
+  - id: atlas.python.review-sensitive-log
+    languages: [python]
+    message: Review this log field and use a redacted value.
+    severity: WARNING
+    metadata:
+      category: security
+      subcategory: [audit]
+      confidence: MEDIUM
+      impact: HIGH
+      likelihood: LOW
+    patterns:
+      - pattern-either:
+          - pattern: logging.$LEVEL(..., $VALUE, ...)
+          - pattern: logger.$LEVEL(..., $VALUE, ...)
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: '^(password|access_token|api_key)$'

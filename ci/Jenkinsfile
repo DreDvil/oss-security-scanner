@@ -1,0 +1,29 @@
+// Use a trusted pipeline definition and a dedicated, disposable agent.
+// Configure a full Git checkout without submodules. Supply ATLAS_BUNDLE,
+// BUNDLE_EXPECTED_SHA256, ATLAS_PROVIDER and ATLAS_PROJECT_URL on the agent.
+pipeline {
+  agent { label 'atlas-offline' }
+  options {
+    skipDefaultCheckout(true)
+    buildDiscarder(logRotator(numToKeepStr: '30', artifactDaysToKeepStr: '14'))
+  }
+  stages {
+    stage('Atlas') {
+      steps {
+        script {
+          def revision = checkout scm
+          def base = env.CHANGE_TARGET ? "origin/${env.CHANGE_TARGET}" : ''
+          withEnv(["ATLAS_EXPECTED_COMMIT=${revision.GIT_COMMIT}", "ATLAS_BASELINE=${base}"]) {
+            int code = sh(script: '/opt/oss-security-scanner/ci/run.sh', returnStatus: true)
+            if (fileExists('atlas-output/report.json')) {
+              archiveArtifacts artifacts: 'atlas-output/**', followSymlinks: false, fingerprint: true
+            }
+            if (code != 0) {
+              error(code == 1 ? 'Atlas policy threshold reached' : 'Atlas check incomplete')
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,9 +1,10 @@
 # scanner.merge.jq
-# Inputs: $trivy (array), $grype (array) — both normalized to common schema.
+# Input: jq -s on two files containing normalized arrays, Trivy then Grype.
 # Output: deduplicated array, sorted by severity descending.
 #
-# Canonical key: id uppercased, pkg lowercased+trimmed, version v-stripped+lowercased+trimmed.
+# Canonical key: advisory ID, package and installed version (see dependency-key.jq).
 # found_by: derived from SET of distinct scanner names in the group.
+import "dependency-key" as dep {search:"./"};
 
 def sev_rank:
   if . == "CRITICAL"   then 5
@@ -13,25 +14,29 @@ def sev_rank:
   elif . == "NEGLIGIBLE" then 1
   else 0 end;
 
-def canon_key:
-  {
-    id:  ((.id // "")      | ascii_upcase   | ltrimstr(" ") | rtrimstr(" ")),
-    pkg: ((.pkg // "")     | ascii_downcase | ltrimstr(" ") | rtrimstr(" ")),
-    ver: ((.version // "") | ascii_downcase | ltrimstr("v") | ltrimstr(" ") | rtrimstr(" "))
-  };
-
-($trivy + $grype)
-| map(. + {_key: canon_key})
-| group_by(._key)
+if length != 2 or any(.[]; type != "array") then error("Expected two vulnerability arrays") else add end
+| group_by(dep::canonical)
 | map(
     . as $grp |
-    (map(.found_by) | unique | sort) as $scanners |
-    (if ($scanners | length) > 1 then "both" else $scanners[0] end) as $fb |
+    (map(.found_by) | unique) as $scanners |
+    (if $scanners == ["grype","trivy"] then "both" else $scanners[0] end) as $fb |
     (sort_by(.severity | sev_rank) | last) as $win |
+    (map(select(.epss != null)) | max_by(.epss_date // "")) as $ep |
     $win + {
+      epss:$ep.epss, epss_percentile:$ep.epss_percentile, epss_date:$ep.epss_date,
+      kev:(if any(.[]; .kev == true) then true elif any(.[]; .kev == false) then false else null end),
+      risk:(map(.risk) | max), version_uncertain:any(.[]; .version_uncertain == true),
+      fix_state:(map(.fix_state | strings) | first),
       found_by: $fb,
       cvss: ([$grp[].cvss] | map(select(. != null)) | first // null),
       fix:  ([$grp[].fix]  | map(select(. != null and . != "")) | first // "")
-    } | del(._key)
+    }
+      # Keep the package in scope if even one source reports a product
+      # location or lacks sufficient evidence to classify the dependency.
+      | if all($grp[]; .ci_only == true) then .ci_only = true else del(.ci_only) end
+      | if .fix != "" then .fix_state = "fixed" else . end
+      | .priority = (if .kev == true or .epss >= 0.5 then "urgent"
+          elif .epss >= 0.1 or (.severity | IN("CRITICAL","HIGH")) then "high"
+          elif .severity == "MEDIUM" then "medium" else "low" end)
   )
 | sort_by(.severity | sev_rank) | reverse

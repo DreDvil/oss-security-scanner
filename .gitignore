@@ -3,6 +3,7 @@
 
 # Build artifacts & reports
 reports/
+atlas-output/
 *.tar.gz
 
 # macOS
@@ -21,3 +22,6 @@ reports/
 # directory and must stay committable on this (local) branch. The published
 # repo is kept code-only by the release process (a selective export to a clean
 # branch), not by this ignore list.
+
+# Local release builds
+/dist/

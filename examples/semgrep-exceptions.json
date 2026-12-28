@@ -1,0 +1,13 @@
+{
+  "repository": "owner/repo",
+  "semgrep_exceptions": [
+    {
+      "rule": "org.project.approved-example",
+      "path": "src/example.py",
+      "line": 42,
+      "owner": "Platform Engineering",
+      "reason": "Reviewed example with a fixed input, recorded in SEC-123",
+      "expires": "2027-03-31"
+    }
+  ]
+}
